@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import imageUrl from './assets/gallery-1.webp';
+import { Cloth } from './cloth';
 import './style.css';
 
 const WIDTH = 2.25;
@@ -21,9 +22,12 @@ scene.add(light);
 const texture = new THREE.TextureLoader().load(imageUrl, (t) => cover(t, WIDTH / HEIGHT));
 texture.colorSpace = THREE.SRGBColorSpace;
 
-const geometry = new THREE.PlaneGeometry(WIDTH, HEIGHT);
+// 2. The plane becomes a grid of points: 20 × 26 squares, about 0.115 units each.
+const geometry = new THREE.PlaneGeometry(WIDTH, HEIGHT, 20, 26);
 const material = new THREE.MeshLambertMaterial({ map: texture, side: THREE.DoubleSide });
 scene.add(new THREE.Mesh(geometry, material));
+
+const cloth = new Cloth(geometry);
 
 /** object-fit: cover, with the texture's repeat and offset. */
 function cover(t: THREE.Texture, aspect: number): void {
