@@ -1,6 +1,9 @@
 import type { PlaneGeometry } from 'three';
 
-/** The numbers that make it look like cloth. Section 7 of the tutorial. */
+/**
+ * The numbers that make it look like cloth. Section 7 of the tutorial.
+ * Defaults taken from the portfolio's cloth, converted to this page (3 units tall).
+ */
 const settings = {
   gravity: 12.6, // units per second²
   damping: 0.985, // share of the velocity kept at each step
@@ -10,6 +13,12 @@ const settings = {
   bending: 0.15, // same, for the links that resist folding
   iterations: 8, // passes over the links at each step
 };
+
+/** Seconds for a loose corner to travel back to its place, and how far it lifts on the way. */
+const REHANG_TIME = 1.15;
+const REHANG_LIFT = 0.3;
+/** Seconds for the page to lie flat once both corners are held. */
+const SETTLE_TIME = 1.2;
 
 /**
  * A hanging page never quite stops: the links keep nudging each other. Once it
@@ -27,15 +36,20 @@ interface Link {
   length: number;
   kind: 'stretch' | 'shear' | 'bend';
 }
+/** A top corner: held in place, loose, or on its way back since `start`. */
+type Corner = 'held' | 'loose' | { from: Vec3; start: number };
 
-/** A top corner: held in place, or loose. */
-type Corner = 'held' | 'loose';
+const smoothstep = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+const easeOut = (t: number) => 1 - (1 - t) ** 3;
 
 export class Cloth {
   readonly corners: [Corner, Corner] = ['held', 'held'];
   /** Seconds the hanging page has barely moved, and whether it stopped for good. */
   private quiet = 0;
   private asleep = false;
+  private time = 0;
+  /** When both corners were last held. -Infinity: flat from the start. */
+  private heldSince = -Infinity;
 
   private readonly pos: Float32Array; // where each point is
   private readonly prev: Float32Array; // where it was one step ago
@@ -81,6 +95,11 @@ export class Cloth {
     return this.corners.filter((corner) => corner === 'loose').length;
   }
 
+  /** A corner travelling back: clicks wait. */
+  get busy(): boolean {
+    return this.corners.some((corner) => typeof corner === 'object');
+  }
+
   private wake(): void {
     this.quiet = 0;
     this.asleep = false;
@@ -90,6 +109,7 @@ export class Cloth {
     if (this.corners[side] !== 'held') return;
     this.corners[side] = 'loose';
     this.wake();
+    this.heldSince = Infinity;
     // A small push toward the camera, so the page swings in depth too.
     const c = this.cornerPoints[side] * 3;
     for (let i = 0; i < this.pos.length; i += 3) {
@@ -98,20 +118,46 @@ export class Cloth {
     }
   }
 
+  rehang(): void {
+    this.wake();
+    this.corners.forEach((corner, side) => {
+      if (corner !== 'loose') return;
+      const i = this.cornerPoints[side] * 3;
+      const from: Vec3 = [this.pos[i], this.pos[i + 1], this.pos[i + 2]];
+      this.corners[side] = { from, start: this.time };
+    });
+  }
+
   /** Where each corner must be at this step, or null if it's loose. */
   private cornerTargets(): (Vec3 | null)[] {
     return this.corners.map((corner, side) => {
       const i = this.cornerPoints[side] * 3;
       const home: Vec3 = [this.rest[i], this.rest[i + 1], this.rest[i + 2]];
-      return corner === 'held' ? home : null;
+      if (corner === 'loose') return null;
+      if (corner === 'held') return home;
+      const t = Math.min(1, (this.time - corner.start) / REHANG_TIME);
+      if (t === 1) {
+        this.corners[side] = 'held';
+        if (!this.loose) this.heldSince = this.time;
+      }
+      const e = easeOut(t);
+      return [
+        corner.from[0] + (home[0] - corner.from[0]) * e,
+        corner.from[1] + (home[1] - corner.from[1]) * e,
+        corner.from[2] + (home[2] - corner.from[2]) * e + Math.sin(Math.PI * t) * REHANG_LIFT,
+      ];
     });
   }
 
   step(dt: number): void {
+    this.time += dt;
     if (this.asleep) return;
-    const { pos, prev, normals } = this;
-    const drag = settings.damping * (this.quiet > QUIET_TIME ? 0.9 : 1);
-    const fall = settings.gravity * dt * dt;
+    const { pos, prev, rest, normals } = this;
+
+    // 0 while a corner hangs, then up to 1 as the page settles back.
+    const settle = smoothstep((this.time - this.heldSince) / SETTLE_TIME);
+    const drag = settings.damping * (1 - settle) * (this.quiet > QUIET_TIME ? 0.9 : 1);
+    const fall = settings.gravity * (1 - settle) * dt * dt;
     const air = Math.min(1, settings.air * dt);
 
     // Verlet: the velocity is the distance travelled during the last step.
@@ -124,7 +170,7 @@ export class Cloth {
       for (let k = i; k < i + 3; k++) {
         const velocity = (pos[k] - prev[k] - normals[k] * across * air) * drag;
         prev[k] = pos[k];
-        pos[k] += velocity;
+        pos[k] += velocity + (rest[k] - pos[k]) * settle * 0.1;
       }
       pos[i + 1] -= fall;
     }

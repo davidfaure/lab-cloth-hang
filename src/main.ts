@@ -49,7 +49,7 @@ function resize(): void {
 resize();
 addEventListener('resize', resize);
 
-// 4. Click near a top corner to let it go.
+// 4. Click near a top corner to let it go, click again to hang it back.
 const corner = new THREE.Vector3();
 
 function cornerUnder(x: number, y: number): 0 | 1 | null {
@@ -67,9 +67,10 @@ function cornerUnder(x: number, y: number): 0 | 1 | null {
 
 /** What a click does right now, or null if it does nothing. */
 function action(x: number, y: number): (() => void) | null {
+  if (cloth.busy) return null;
   const side = cornerUnder(x, y);
   if (side !== null && cloth.corners[side] === 'held') return () => cloth.release(side);
-  return null;
+  return cloth.loose ? () => cloth.rehang() : null;
 }
 
 addEventListener('click', (e) => action(e.clientX, e.clientY)?.());
