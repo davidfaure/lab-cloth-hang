@@ -160,12 +160,15 @@ export function createDemo(root: HTMLElement, options: DemoOptions = {}) {
   }
 
   // The simulation runs at a fixed step, whatever the screen's refresh rate.
-  let last = performance.now();
+  // Frame times only, never performance.now(): in an iframe the two clocks can start
+  // a minute apart, and the page would wait that minute before it moves.
+  let last = -1;
   let pending = 0;
 
   function frame(now: number): void {
     // With reduced motion, skip() already moved the page to its final pose: it stays still.
-    pending = reduced.matches ? 0 : pending + Math.min(0.1, (now - last) / 1000);
+    const elapsed = last < 0 ? 0 : (now - last) / 1000;
+    pending = reduced.matches ? 0 : pending + Math.min(0.1, elapsed);
     last = now;
     while (pending >= STEP) {
       cloth.step(STEP);
@@ -178,7 +181,7 @@ export function createDemo(root: HTMLElement, options: DemoOptions = {}) {
 
   // Nothing to compute while the tab is hidden.
   function play(): void {
-    last = performance.now();
+    last = -1;
     renderer.setAnimationLoop(document.hidden ? null : frame);
   }
   document.addEventListener('visibilitychange', play, { signal });
@@ -192,6 +195,8 @@ export function createDemo(root: HTMLElement, options: DemoOptions = {}) {
       geometry.dispose();
       material.dispose();
       texture.dispose();
+      // Hand the context back now, not whenever the garbage collector passes.
+      renderer.forceContextLoss();
       renderer.dispose();
       canvas.remove();
       hint.remove();

@@ -14,7 +14,17 @@ const params = new URLSearchParams(location.search);
 const name = params.get('demo') ?? import.meta.env.MODE;
 const variant = variants[name] ?? {};
 Object.assign(settings, variant.settings);
-createDemo(document.body, variant);
+
+// One WebGL context per demo, and a page can hold several demos: only the ones on screen live.
+// Inside an iframe, the observer looks at the parent page's viewport.
+let demo: ReturnType<typeof createDemo> | null = null;
+new IntersectionObserver(([entry]) => {
+  if (entry.isIntersecting && !demo) demo = createDemo(document.body, variant);
+  if (!entry.isIntersecting && demo) {
+    demo.destroy();
+    demo = null;
+  }
+}).observe(document.documentElement);
 
 if (name === 'bending') {
   import('./bending').then(({ bendingControls }) => bendingControls(document.body));
