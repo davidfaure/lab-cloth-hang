@@ -65,9 +65,17 @@ function cornerUnder(x: number, y: number): 0 | 1 | null {
   return distances[side] < reach ? side : null;
 }
 
+/** Half the height the camera sees at the page's depth. */
+const halfView = () => camera.position.z * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+
 /** What a click does right now, or null if it does nothing. */
 function action(x: number, y: number): (() => void) | null {
   if (cloth.busy) return null;
+  // 6. Both corners loose: once the page is below the screen, a new one comes from above.
+  if (cloth.loose === 2) {
+    if (cloth.top > -halfView()) return null;
+    return () => cloth.comeBack(halfView() + HEIGHT / 2 + 0.2);
+  }
   const side = cornerUnder(x, y);
   if (side !== null && cloth.corners[side] === 'held') return () => cloth.release(side);
   return cloth.loose ? () => cloth.rehang() : null;
@@ -79,7 +87,7 @@ addEventListener('pointermove', (e) => {
   document.body.style.cursor = action(e.clientX, e.clientY) ? 'pointer' : '';
 });
 
-// 3. The simulation runs at a fixed step, whatever the screen's refresh rate.
+// The simulation runs at a fixed step, whatever the screen's refresh rate.
 let last = performance.now();
 let pending = 0;
 

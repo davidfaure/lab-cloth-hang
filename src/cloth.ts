@@ -19,6 +19,9 @@ const REHANG_TIME = 1.15;
 const REHANG_LIFT = 0.3;
 /** Seconds for the page to lie flat once both corners are held. */
 const SETTLE_TIME = 1.2;
+/** A page coming back from above: falls for CATCH seconds, bounces until DROP_END. */
+const CATCH = 0.76;
+const DROP_END = 1.45;
 
 /**
  * A hanging page never quite stops: the links keep nudging each other. Once it
@@ -50,6 +53,8 @@ export class Cloth {
   private time = 0;
   /** When both corners were last held. -Infinity: flat from the start. */
   private heldSince = -Infinity;
+  /** A new page dropping in from `height` above, since `start`. */
+  private drop: { start: number; height: number } | null = null;
 
   private readonly pos: Float32Array; // where each point is
   private readonly prev: Float32Array; // where it was one step ago
@@ -90,14 +95,21 @@ export class Cloth {
     this.links.push({ a, b, length, kind });
   }
 
-  /** How many corners are loose. */
+  /** How many corners are loose: 0, 1, or 2 when the page is falling. */
   get loose(): number {
     return this.corners.filter((corner) => corner === 'loose').length;
   }
 
-  /** A corner travelling back: clicks wait. */
+  /** A corner travelling back, or a page dropping in: clicks wait. */
   get busy(): boolean {
-    return this.corners.some((corner) => typeof corner === 'object');
+    return this.drop !== null || this.corners.some((corner) => typeof corner === 'object');
+  }
+
+  /** The highest point of the page. */
+  get top(): number {
+    let top = -Infinity;
+    for (let i = 1; i < this.pos.length; i += 3) top = Math.max(top, this.pos[i]);
+    return top;
   }
 
   private wake(): void {
@@ -128,11 +140,38 @@ export class Cloth {
     });
   }
 
+  /** The page has fallen: a flat one comes back from `height` above, held by both corners. */
+  comeBack(height: number): void {
+    this.wake();
+    for (let i = 0; i < this.pos.length; i++) {
+      this.pos[i] = this.rest[i] + (i % 3 === 1 ? height : 0);
+    }
+    this.prev.set(this.pos);
+    this.corners[0] = this.corners[1] = 'held';
+    this.drop = { start: this.time, height };
+    this.heldSince = this.time + CATCH + 0.16;
+  }
+
+  /** Where the corners hang: lowered while the page drops in, and a bit closer together. */
+  private anchor(): { y: number; near: number } {
+    if (!this.drop) return { y: 0, near: 1 };
+    const t = this.time - this.drop.start;
+    if (t >= DROP_END) {
+      this.drop = null;
+      return { y: 0, near: 1 };
+    }
+    const near = 1 - 0.05 * (1 - smoothstep((t - CATCH + 0.04) / 0.28));
+    if (t < CATCH) return { y: this.drop.height * (1 - (t / CATCH) ** 2), near };
+    const u = t - CATCH;
+    return { y: -0.21 * Math.exp(-5.5 * u) * Math.sin(10 * u), near };
+  }
+
   /** Where each corner must be at this step, or null if it's loose. */
   private cornerTargets(): (Vec3 | null)[] {
+    const { y, near } = this.anchor();
     return this.corners.map((corner, side) => {
       const i = this.cornerPoints[side] * 3;
-      const home: Vec3 = [this.rest[i], this.rest[i + 1], this.rest[i + 2]];
+      const home: Vec3 = [this.rest[i] * near, this.rest[i + 1] + y, this.rest[i + 2]];
       if (corner === 'loose') return null;
       if (corner === 'held') return home;
       const t = Math.min(1, (this.time - corner.start) / REHANG_TIME);
@@ -157,7 +196,10 @@ export class Cloth {
     // 0 while a corner hangs, then up to 1 as the page settles back.
     const settle = smoothstep((this.time - this.heldSince) / SETTLE_TIME);
     const drag = settings.damping * (1 - settle) * (this.quiet > QUIET_TIME ? 0.9 : 1);
-    const fall = settings.gravity * (1 - settle) * dt * dt;
+    // A page dropping in falls exactly as fast as its corners.
+    const falling = this.drop && this.time - this.drop.start < CATCH;
+    const gravity = falling ? (2 * this.drop!.height) / CATCH ** 2 : settings.gravity;
+    const fall = gravity * (1 - settle) * dt * dt;
     const air = Math.min(1, settings.air * dt);
 
     // Verlet: the velocity is the distance travelled during the last step.
