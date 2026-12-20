@@ -4,7 +4,7 @@ import type { PlaneGeometry } from 'three';
  * The numbers that make it look like cloth. Section 7 of the tutorial.
  * Defaults taken from the portfolio's cloth, converted to this page (3 units tall).
  */
-const settings = {
+export const settings = {
   gravity: 12.6, // units per second²
   damping: 0.985, // share of the velocity kept at each step
   air: 4.5, // per second: how much the air slows the page down across its face
@@ -50,6 +50,7 @@ export class Cloth {
   /** Seconds the hanging page has barely moved, and whether it stopped for good. */
   private quiet = 0;
   private asleep = false;
+  private settingsKey = '';
   private time = 0;
   /** When both corners were last held. -Infinity: flat from the start. */
   private heldSince = -Infinity;
@@ -190,6 +191,12 @@ export class Cloth {
 
   step(dt: number): void {
     this.time += dt;
+    // A setting changed in ?gui: wake the page so the change shows.
+    const key = Object.values(settings).join();
+    if (key !== this.settingsKey) {
+      this.settingsKey = key;
+      this.wake();
+    }
     if (this.asleep) return;
     const { pos, prev, rest, normals } = this;
 

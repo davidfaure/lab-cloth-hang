@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import imageUrl from './assets/gallery-1.webp';
-import { Cloth } from './cloth';
+import { Cloth, settings } from './cloth';
 import './style.css';
 
 const WIDTH = 2.25;
@@ -101,3 +101,17 @@ renderer.setAnimationLoop((now) => {
   cloth.update();
   renderer.render(scene, camera);
 });
+
+// Open the page with ?gui to tune the cloth live.
+if (new URLSearchParams(location.search).has('gui')) {
+  import('lil-gui').then(({ default: GUI }) => {
+    const gui = new GUI();
+    gui.add(settings, 'gravity', 0, 40, 0.5);
+    gui.add(settings, 'damping', 0.9, 1, 0.001);
+    gui.add(settings, 'air', 0, 20, 0.1);
+    gui.add(settings, 'stiffness', 0.05, 1, 0.01);
+    gui.add(settings, 'shear', 0, 1, 0.01);
+    gui.add(settings, 'bending', 0, 1, 0.01);
+    gui.add(settings, 'iterations', 1, 40, 1);
+  });
+}
