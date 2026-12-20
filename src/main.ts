@@ -5,6 +5,7 @@ import './style.css';
 
 const WIDTH = 2.25;
 const HEIGHT = 3;
+const STEP = 1 / 120;
 
 // 1. The scene: a black background, one plane, one image.
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -48,4 +49,17 @@ function resize(): void {
 resize();
 addEventListener('resize', resize);
 
-renderer.setAnimationLoop(() => renderer.render(scene, camera));
+// 3. The simulation runs at a fixed step, whatever the screen's refresh rate.
+let last = performance.now();
+let pending = 0;
+
+renderer.setAnimationLoop((now) => {
+  pending += Math.min(0.1, (now - last) / 1000);
+  last = now;
+  while (pending >= STEP) {
+    cloth.step(STEP);
+    pending -= STEP;
+  }
+  cloth.update();
+  renderer.render(scene, camera);
+});
