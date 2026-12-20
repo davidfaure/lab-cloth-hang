@@ -49,6 +49,35 @@ function resize(): void {
 resize();
 addEventListener('resize', resize);
 
+// 4. Click near a top corner to let it go.
+const corner = new THREE.Vector3();
+
+function cornerUnder(x: number, y: number): 0 | 1 | null {
+  const sides = [0, 1] as const;
+  const distances = sides.map((side) => {
+    corner.set(side ? WIDTH / 2 : -WIDTH / 2, HEIGHT / 2, 0).project(camera);
+    const cx = ((corner.x + 1) / 2) * innerWidth;
+    const cy = ((1 - corner.y) / 2) * innerHeight;
+    return Math.hypot(x - cx, y - cy);
+  });
+  const side = distances[0] < distances[1] ? 0 : 1;
+  const reach = Math.max(60, innerHeight * 0.15);
+  return distances[side] < reach ? side : null;
+}
+
+/** What a click does right now, or null if it does nothing. */
+function action(x: number, y: number): (() => void) | null {
+  const side = cornerUnder(x, y);
+  if (side !== null && cloth.corners[side] === 'held') return () => cloth.release(side);
+  return null;
+}
+
+addEventListener('click', (e) => action(e.clientX, e.clientY)?.());
+
+addEventListener('pointermove', (e) => {
+  document.body.style.cursor = action(e.clientX, e.clientY) ? 'pointer' : '';
+});
+
 // 3. The simulation runs at a fixed step, whatever the screen's refresh rate.
 let last = performance.now();
 let pending = 0;

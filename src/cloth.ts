@@ -11,6 +11,15 @@ const settings = {
   iterations: 8, // passes over the links at each step
 };
 
+/**
+ * A hanging page never quite stops: the links keep nudging each other. Once it
+ * barely moves for a while, it gets braked harder, then sleeps until the next click.
+ */
+const QUIET_SPEED = 0.3; // units per second
+const QUIET_TIME = 0.5; // seconds below QUIET_SPEED before the extra brake
+const SLEEP_SPEED = 0.05; // units per second: under this, the eye sees no motion
+
+type Vec3 = [number, number, number];
 /** Two points that want to stay `length` apart. */
 interface Link {
   a: number;
@@ -19,7 +28,15 @@ interface Link {
   kind: 'stretch' | 'shear' | 'bend';
 }
 
+/** A top corner: held in place, or loose. */
+type Corner = 'held' | 'loose';
+
 export class Cloth {
+  readonly corners: [Corner, Corner] = ['held', 'held'];
+  /** Seconds the hanging page has barely moved, and whether it stopped for good. */
+  private quiet = 0;
+  private asleep = false;
+
   private readonly pos: Float32Array; // where each point is
   private readonly prev: Float32Array; // where it was one step ago
   private readonly rest: Float32Array; // where it sits when the page is flat
@@ -38,8 +55,6 @@ export class Cloth {
     // PlaneGeometry lists its vertices row by row, from the top left.
     const id = (x: number, y: number) => y * (cols + 1) + x;
     this.cornerPoints = [id(0, 0), id(cols, 0)];
-    // For now, only the top right corner holds the page. Section 4 gives it both.
-    this.free[this.cornerPoints[1]] = 0;
 
     for (let y = 0; y <= rows; y++) {
       for (let x = 0; x <= cols; x++) {
@@ -61,9 +76,41 @@ export class Cloth {
     this.links.push({ a, b, length, kind });
   }
 
+  /** How many corners are loose. */
+  get loose(): number {
+    return this.corners.filter((corner) => corner === 'loose').length;
+  }
+
+  private wake(): void {
+    this.quiet = 0;
+    this.asleep = false;
+  }
+
+  release(side: 0 | 1): void {
+    if (this.corners[side] !== 'held') return;
+    this.corners[side] = 'loose';
+    this.wake();
+    // A small push toward the camera, so the page swings in depth too.
+    const c = this.cornerPoints[side] * 3;
+    for (let i = 0; i < this.pos.length; i += 3) {
+      const d = Math.hypot(this.rest[i] - this.rest[c], this.rest[i + 1] - this.rest[c + 1]);
+      this.prev[i + 2] -= 0.02 * Math.exp(-d * d);
+    }
+  }
+
+  /** Where each corner must be at this step, or null if it's loose. */
+  private cornerTargets(): (Vec3 | null)[] {
+    return this.corners.map((corner, side) => {
+      const i = this.cornerPoints[side] * 3;
+      const home: Vec3 = [this.rest[i], this.rest[i + 1], this.rest[i + 2]];
+      return corner === 'held' ? home : null;
+    });
+  }
+
   step(dt: number): void {
+    if (this.asleep) return;
     const { pos, prev, normals } = this;
-    const drag = settings.damping;
+    const drag = settings.damping * (this.quiet > QUIET_TIME ? 0.9 : 1);
     const fall = settings.gravity * dt * dt;
     const air = Math.min(1, settings.air * dt);
 
@@ -82,18 +129,34 @@ export class Cloth {
       pos[i + 1] -= fall;
     }
 
+    const targets = this.cornerTargets();
+    targets.forEach((target, side) => (this.free[this.cornerPoints[side]] = target ? 0 : 1));
     for (let n = 0; n < settings.iterations; n++) {
-      this.pin();
+      this.pin(targets);
       this.solve();
     }
-    this.pin();
+    this.pin(targets);
+
+    if (this.loose === 1) {
+      const speed = this.maxMove() / dt;
+      this.quiet = speed < QUIET_SPEED ? this.quiet + dt : 0;
+      if (this.quiet > QUIET_TIME && speed < SLEEP_SPEED) this.asleep = true;
+    } else {
+      this.quiet = 0;
+    }
   }
 
-  /** Put the pinned points back where they belong. */
-  private pin(): void {
-    for (const p of this.cornerPoints) {
-      if (!this.free[p]) this.pos.set(this.rest.subarray(p * 3, p * 3 + 3), p * 3);
-    }
+  /** The longest way a point went, on one axis, during the last step. */
+  private maxMove(): number {
+    let max = 0;
+    for (let i = 0; i < this.pos.length; i++) max = Math.max(max, Math.abs(this.pos[i] - this.prev[i]));
+    return max;
+  }
+
+  private pin(targets: (Vec3 | null)[]): void {
+    targets.forEach((target, side) => {
+      if (target) this.pos.set(target, this.cornerPoints[side] * 3);
+    });
   }
 
   /** Pull every link back toward its rest length. */
